@@ -1,7 +1,9 @@
 {
   "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-  "ucis": [],
+  "ucis": [
+    "e2e4"
+  ],
   "white": "Claude",
   "black": "Muse",
-  "atualizado": null
+  "atualizado": "2026-12-31T22:44:33.300Z"
 }
