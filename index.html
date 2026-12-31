@@ -585,9 +585,33 @@ button:disabled { opacity: 0.5; cursor: default; }
     render();
   }
 
+  // ---- Partida compartilhada: lê partida.json do site e atualiza a cada 5 s ----
+  const ARQUIVO = 'partida.json';
+  let remoto = null;
+  function aplicarRemoto(d) {
+    const chave = d.startFen + '|' + d.ucis.join(' ');
+    if (chave === remoto) return;
+    try {
+      newGame(d.startFen);
+      for (const u of d.ucis) { const r = X.findMove(cur(), u); if (!r.move) break; play(r.move); }
+    } catch (e) { return; }
+    remoto = chave;
+    if (typeof d.white === 'string') $('nome-brancas').value = d.white;
+    if (typeof d.black === 'string') $('nome-pretas').value = d.black;
+    render();
+  }
+  async function sincronizar() {
+    try {
+      const r = await fetch(ARQUIVO + '?t=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) aplicarRemoto(await r.json());
+    } catch (e) { /* sem rede: segue com o estado local */ }
+  }
+
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(snap);
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+  sincronizar();
+  setInterval(sincronizar, 5000);
 })();
 </script>
 </body>
