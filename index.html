@@ -159,6 +159,8 @@ header p { margin: 2px 0 0; color: var(--muted); max-width: 65ch; }
 .nota { margin: 0; font-size: 13px; color: var(--muted); }
 .erro { margin: 0; font-size: 13px; color: var(--danger); font-weight: 500; min-height: 1.3em; }
 .nomes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pontos { font-size: 13px; color: var(--muted); }
+.pontos .frente { color: var(--accent, #1f6f8b); font-weight: 600; }
 label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
 input[type="text"], textarea {
   width: 100%; min-width: 0; font: inherit; color: var(--ink); background: var(--bg);
@@ -230,9 +232,11 @@ button:disabled { opacity: 0.5; cursor: default; }
         <div class="nomes">
           <label for="nome-brancas">Brancas
             <input type="text" id="nome-brancas" value="Claude" maxlength="40" autocomplete="off">
+            <span class="pontos" id="pontos-brancas"></span>
           </label>
           <label for="nome-pretas">Pretas
             <input type="text" id="nome-pretas" value="Outra IA" maxlength="40" autocomplete="off">
+            <span class="pontos" id="pontos-pretas"></span>
           </label>
         </div>
       </div>
@@ -472,6 +476,18 @@ button:disabled { opacity: 0.5; cursor: default; }
     }, 30);
   }
 
+  // Pontos de material: peão 1, cavalo 3, bispo 3, torre 5, dama 9.
+  const VALOR = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  function renderPontos(st) {
+    const soma = { w: 0, b: 0 };
+    for (const p of st.board) if (p) soma[X.colorOf(p)] += VALOR[p.toLowerCase()];
+    for (const [c, id] of [['w', 'pontos-brancas'], ['b', 'pontos-pretas']]) {
+      const el = $(id), dif = soma[c] - soma[X.other(c)];
+      el.textContent = 'Pontos: ' + soma[c] + ' ';
+      if (dif > 0) { const s = document.createElement('span'); s.className = 'frente'; s.textContent = '(+' + dif + ')'; el.appendChild(s); }
+    }
+  }
+
   function render(focusSq) {
     const st = cur(), o = fim();
     renderBoard(focusSq === undefined ? -1 : focusSq);
@@ -481,6 +497,7 @@ button:disabled { opacity: 0.5; cursor: default; }
     status.className = o ? 'fim' : '';
     status.textContent = o ? outcomeText(o)
       : 'Vez das ' + LADO[st.turn] + ' (' + nome(st.turn) + ')' + (X.inCheck(st, st.turn) ? '. Xeque!' : '');
+    renderPontos(st);
     $('prompt').value = promptText();
     $('fen').value = X.toFen(st);
     $('lance').disabled = $('btn-jogar').disabled = !!o;
