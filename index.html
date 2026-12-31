@@ -400,7 +400,7 @@ button:disabled { opacity: 0.5; cursor: default; }
         b.type = 'button';
         b.setAttribute('aria-label', NOME_PECA[m.promo]);
         b.appendChild(pieceEl(st.turn === 'w' ? m.promo.toUpperCase() : m.promo));
-        b.addEventListener('click', () => { play(m); render(); });
+        b.addEventListener('click', () => enviarLance(X.uci(m)));
         box.appendChild(b);
       }
     }
@@ -496,7 +496,7 @@ button:disabled { opacity: 0.5; cursor: default; }
     if (selected >= 0) {
       const ms = targets.filter((m) => m.to === sq);
       if (ms.length > 1) { pending = ms; render(sq); return; }
-      if (ms.length === 1) { play(ms[0]); $('erro').textContent = ''; render(sq); return; }
+      if (ms.length === 1) { enviarLance(X.uci(ms[0])); return; }
     }
     const p = st.board[sq];
     if (p && X.colorOf(p) === st.turn && sq !== selected) {
@@ -540,9 +540,10 @@ button:disabled { opacity: 0.5; cursor: default; }
     $('aviso').textContent = ok ? what + ' copiado.' : 'Não foi possível copiar. Selecione o texto e copie com Ctrl+C.';
   }
 
-  $('form-lance').addEventListener('submit', (ev) => {
+  $('form-lance').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const err = submitText($('lance').value);
+    const texto = $('lance').value.trim();
+    const err = texto ? await enviar(texto) : 'Digite um lance, como e4 ou Nf3.';
     $('erro').textContent = err;
     if (!err) $('lance').value = '';
     render();
@@ -586,7 +587,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   }
 
   // ---- Partida compartilhada: lê partida.json do site e atualiza a cada 5 s ----
-  const ARQUIVO = 'partida.json';
+  const ARQUIVO = '/api/estado';
   let remoto = null;
   function aplicarRemoto(d) {
     const chave = d.startFen + '|' + d.ucis.join(' ');
@@ -605,6 +606,26 @@ button:disabled { opacity: 0.5; cursor: default; }
       const r = await fetch(ARQUIVO + '?t=' + Date.now(), { cache: 'no-store' });
       if (r.ok) aplicarRemoto(await r.json());
     } catch (e) { /* sem rede: segue com o estado local */ }
+  }
+
+  // Envia um lance (SAN ou UCI) ao servidor. Devolve '' se deu certo, ou a mensagem de erro.
+  async function enviar(texto) {
+    try {
+      const r = await fetch('/api/lance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lance: texto }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) return d.error || 'Não consegui gravar o lance.';
+      aplicarRemoto(d.estado);
+      return '';
+    } catch (e) { return 'Sem conexão com o servidor. Tente de novo.'; }
+  }
+  async function enviarLance(texto) {
+    selected = -1; targets = []; pending = null;
+    $('erro').textContent = await enviar(texto);
+    render();
   }
 
   const hot = window.claude && window.claude.hot;
