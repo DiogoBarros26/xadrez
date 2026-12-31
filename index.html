@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xadrez entre IAs</title>
+<meta name="claude:search" content="Tabuleiro de xadrez para arbitrar partidas entre inteligências artificiais. A pessoa digita ou clica os lances que cada IA responde, copia um prompt pronto com a posição e os lances legais, e acompanha uma barra lateral de avaliação que mostra quem está ganhando. Valida as regras, mostra a lista de lances, FEN e PGN.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: tabuleiro à esquerda com a barra de avaliação colada nele; painel de arbitragem à direita. */
+:root {
+  --bg: #eef1f4;
+  --surface: #ffffff;
+  --ink: #17212b;
+  --muted: #586675;
+  --line: #d3dae1;
+  --accent: #1f6f8b;
+  --accent-ink: #ffffff;
+  --danger: #b3261e;
+  --sq-light: #e3e9ed;
+  --sq-dark: #6d92a8;
+  --mark: rgba(244, 190, 60, 0.6);
+  --bar-white: #f6f7f5;
+  --bar-black: #232b33;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11171c;
+    --surface: #1a222a;
+    --ink: #e7ecf0;
+    --muted: #98a6b3;
+    --line: #2e3a45;
+    --accent: #6fbbd6;
+    --accent-ink: #0d1418;
+    --danger: #ff8a80;
+    --sq-light: #c5d0d8;
+    --sq-dark: #4f7389;
+    --mark: rgba(244, 190, 60, 0.55);
+    --bar-white: #eef0ee;
+    --bar-black: #0b0f13;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11171c;
+  --surface: #1a222a;
+  --ink: #e7ecf0;
+  --muted: #98a6b3;
+  --line: #2e3a45;
+  --accent: #6fbbd6;
+  --accent-ink: #0d1418;
+  --danger: #ff8a80;
+  --sq-light: #c5d0d8;
+  --sq-dark: #4f7389;
+  --mark: rgba(244, 190, 60, 0.55);
+  --bar-white: #eef0ee;
+  --bar-black: #0b0f13;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 20px 16px 40px;
+}
+.pagina { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
+header h1 { font-size: 22px; font-weight: 600; margin: 0; text-wrap: balance; }
+header p { margin: 2px 0 0; color: var(--muted); max-width: 65ch; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 600px) minmax(280px, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* Tabuleiro e barra */
+.coluna-tabuleiro { display: grid; gap: 10px; min-width: 0; }
+.jogador { display: flex; align-items: center; gap: 8px; font-weight: 500; min-width: 0; }
+.jogador .cor { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--muted); flex: none; }
+.jogador .cor.w { background: #fafafa; }
+.jogador .cor.b { background: #1b2228; }
+.jogador .nome { overflow-wrap: anywhere; }
+.jogador .vez { font-size: 12px; font-weight: 600; color: var(--accent-ink); background: var(--accent); border-radius: 99px; padding: 1px 9px; }
+.mesa { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; }
+.barra {
+  position: relative; display: flex; flex-direction: column;
+  background: var(--bar-black); border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+}
+.barra.virada { flex-direction: column-reverse; }
+.barra-pretas { flex: 1 1 auto; }
+.barra-brancas { flex: none; height: 50%; background: var(--bar-white); transition: height 0.4s ease; }
+.barra-num {
+  position: absolute; left: 0; right: 0; text-align: center;
+  font-family: var(--font-mono); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.barra-num.baixo { bottom: 3px; }
+.barra-num.cima { top: 3px; }
+.barra-num.em-brancas { color: #1b2228; }
+.barra-num.em-pretas { color: #f1f3f2; }
+.barra-meio { position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: var(--accent); opacity: 0.8; }
+
+.quadro { position: relative; container-type: inline-size; }
+#tabuleiro {
+  display: grid; grid-template-columns: repeat(8, 1fr);
+  aspect-ratio: 1; border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+}
+.sq {
+  position: relative; display: grid; place-items: center;
+  border: 0; padding: 0; margin: 0; min-width: 0; aspect-ratio: 1;
+  font: inherit; cursor: pointer; line-height: 1;
+}
+.sq.clara { background: var(--sq-light); }
+.sq.escura { background: var(--sq-dark); }
+.sq.ultimo::before, .sq.sel::before { content: ""; position: absolute; inset: 0; background: var(--mark); }
+.sq.sel::before { background: rgba(244, 190, 60, 0.85); }
+.sq.xeque::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, rgba(214, 40, 30, 0.85) 20%, rgba(214, 40, 30, 0) 75%); }
+.sq:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 2; }
+.peca {
+  position: relative; z-index: 1; font-size: 9.6cqw;
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Noto Sans Symbols2", "Apple Symbols", "DejaVu Sans", sans-serif;
+  user-select: none;
+}
+.peca.w { color: #fdfdfb; text-shadow: 0 0 2px #0f151a, 1px 0 0 #0f151a, -1px 0 0 #0f151a, 0 1px 0 #0f151a, 0 -1px 0 #0f151a; }
+.peca.b { color: #151b20; text-shadow: 0 0 2px rgba(255, 255, 255, 0.6); }
+.alvo::after {
+  content: ""; position: absolute; z-index: 1; width: 28%; height: 28%; border-radius: 50%;
+  background: rgba(15, 25, 32, 0.38);
+}
+.alvo.captura::after { width: 86%; height: 86%; background: none; border: 0.7cqw solid rgba(15, 25, 32, 0.4); }
+.coord { position: absolute; z-index: 1; font-family: var(--font-mono); font-size: 10px; font-weight: 600; line-height: 1; opacity: 0.85; }
+.coord.fileira { top: 3px; left: 3px; }
+.coord.coluna { bottom: 3px; right: 3px; }
+.sq.clara .coord { color: #4c6f84; }
+.sq.escura .coord { color: #e8eef2; }
+
+.promo {
+  position: absolute; inset: 0; z-index: 5; display: grid; place-items: center;
+  background: rgba(10, 16, 21, 0.55); border-radius: 4px;
+}
+.promo[hidden] { display: none; }
+.promo-caixa { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: grid; gap: 10px; text-align: center; }
+.promo-opcoes { display: flex; gap: 8px; }
+.promo-opcoes button { width: 56px; height: 56px; font-size: 34px; padding: 0; background: var(--sq-dark); border-color: transparent; }
+.promo-opcoes .peca { font-size: 34px; }
+
+/* Painel */
+.painel { display: grid; gap: 12px; min-width: 0; }
+.bloco { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.bloco h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0; }
+#status { font-size: 18px; font-weight: 600; margin: 0; text-wrap: balance; }
+#status.fim { color: var(--accent); }
+#vantagem { margin: 0; color: var(--muted); }
+.nota { margin: 0; font-size: 13px; color: var(--muted); }
+.erro { margin: 0; font-size: 13px; color: var(--danger); font-weight: 500; min-height: 1.3em; }
+.nomes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
+input[type="text"], textarea {
+  width: 100%; min-width: 0; font: inherit; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+}
+textarea, .mono { font-family: var(--font-mono); font-size: 13px; }
+textarea { resize: vertical; min-height: 150px; line-height: 1.4; }
+input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button {
+  font: inherit; font-weight: 500; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+button.principal { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button:disabled { opacity: 0.5; cursor: default; }
+.linha { display: flex; gap: 8px; flex-wrap: wrap; }
+.linha.entrada input { flex: 1 1 140px; font-family: var(--font-mono); }
+#lances {
+  list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto;
+  display: grid; grid-template-columns: 3.2em 1fr 1fr; gap: 2px 8px;
+  font-family: var(--font-mono); font-size: 14px; font-variant-numeric: tabular-nums;
+}
+#lances .n { color: var(--muted); text-align: right; }
+#lances .atual { font-weight: 600; color: var(--accent); }
+#lances .vazio { grid-column: 1 / -1; font-family: var(--font-body); color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .barra-brancas { transition: none; } }
+</style>
+</head>
+<body>
+<div class="pagina">
+  <header>
+    <h1>Xadrez entre IAs</h1>
+    <p>Você arbitra: copie o prompt, cole na IA da vez, digite o lance que ela responder. O tabuleiro confere as regras.</p>
+  </header>
+
+  <div class="layout">
+    <section class="coluna-tabuleiro" aria-label="Tabuleiro">
+      <div class="jogador" id="jogador-cima"></div>
+      <div class="mesa">
+        <div class="barra" id="barra" role="img" aria-label="Barra de avaliação">
+          <div class="barra-pretas"></div>
+          <div class="barra-brancas" id="barra-brancas"></div>
+          <div class="barra-meio"></div>
+          <span class="barra-num" id="barra-num"></span>
+        </div>
+        <div class="quadro">
+          <div id="tabuleiro"></div>
+          <div class="promo" id="promo" hidden>
+            <div class="promo-caixa">
+              <strong>Promover o peão para</strong>
+              <div class="promo-opcoes" id="promo-opcoes"></div>
+              <button type="button" id="promo-cancelar">Cancelar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="jogador" id="jogador-baixo"></div>
+      <div class="linha">
+        <button type="button" id="btn-desfazer">Desfazer lance</button>
+        <button type="button" id="btn-virar">Virar tabuleiro</button>
+        <button type="button" id="btn-novo">Novo jogo</button>
+      </div>
+    </section>
+
+    <section class="painel" aria-label="Arbitragem">
+      <div class="bloco">
+        <p id="status" aria-live="polite"></p>
+        <p id="vantagem"></p>
+        <div class="nomes">
+          <label for="nome-brancas">Brancas
+            <input type="text" id="nome-brancas" value="Claude" maxlength="40" autocomplete="off">
+          </label>
+          <label for="nome-pretas">Pretas
+            <input type="text" id="nome-pretas" value="Outra IA" maxlength="40" autocomplete="off">
+          </label>
+        </div>
+      </div>
+
+      <div class="bloco">
+        <h2>Lance da vez</h2>
+        <form class="linha entrada" id="form-lance">
+          <input type="text" id="lance" aria-label="Lance" placeholder="Nf3, e4, O-O ou e2e4" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="submit" class="principal" id="btn-jogar">Jogar</button>
+        </form>
+        <p class="erro" id="erro" aria-live="polite"></p>
+        <p class="nota">Também dá para clicar na peça e na casa de destino, colar vários lances de uma vez (1. e4 e5 2. Nf3) ou colar um FEN para começar de outra posição.</p>
+      </div>
+
+      <div class="bloco">
+        <h2>Prompt para a IA da vez</h2>
+        <textarea id="prompt" readonly aria-label="Prompt para a IA da vez"></textarea>
+        <div class="linha">
+          <button type="button" class="principal" id="btn-prompt">Copiar prompt</button>
+        </div>
+      </div>
+
+      <div class="bloco">
+        <h2>Lances</h2>
+        <ol id="lances"></ol>
+        <div class="linha">
+          <button type="button" id="btn-pgn">Copiar PGN</button>
+          <button type="button" id="btn-fen">Copiar FEN</button>
+        </div>
+        <input type="text" class="mono" id="fen" readonly aria-label="FEN da posição atual">
+        <p class="nota" id="aviso" aria-live="polite"></p>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const X = window.Xadrez;
+  const $ = (id) => document.getElementById(id);
+  const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+  const NOME_PECA = { k: 'rei', q: 'dama', r: 'torre', b: 'bispo', n: 'cavalo', p: 'peão' };
+  const LADO = { w: 'Brancas', b: 'Pretas' };
+  const CHAVE = 'xadrez-ias-v1';
+
+  let G = null;            // { startFen, states: [posições], moves: [{san, uci, from, to, turn, full}] }
+  let selected = -1, targets = [], pending = null, flipped = false;
+  let evalToken = 0, confirmNovo = 0;
+
+  const cur = () => G.states[G.states.length - 1];
+  const fim = () => X.outcome(cur(), G.states.map(X.key));
+  const nome = (c) => ($(c === 'w' ? 'nome-brancas' : 'nome-pretas').value.trim() || LADO[c]);
+
+  function newGame(fen) {
+    const st = X.parseFen(fen || X.START);
+    G = { startFen: X.toFen(st), states: [st], moves: [] };
+    selected = -1; targets = []; pending = null;
+  }
+
+  function play(m) {
+    const st = cur();
+    const san = X.san(st, m);
+    G.states.push(X.makeMove(st, m));
+    G.moves.push({ san, uci: X.uci(m), from: m.from, to: m.to, turn: st.turn, full: st.full });
+    selected = -1; targets = []; pending = null;
+  }
+
+  function undo() {
+    if (!G.moves.length) return;
+    G.states.pop(); G.moves.pop();
+    selected = -1; targets = []; pending = null;
+  }
+
+  // ---- Texto ----
+  function movesText() {
+    return G.moves.map((m, i) =>
+      m.turn === 'w' ? m.full + '. ' + m.san : (i === 0 ? m.full + '... ' : '') + m.san).join(' ');
+  }
+
+  function outcomeText(o) {
+    if (!o) return '';
+    if (o.type === 'mate') return 'Xeque-mate. ' + LADO[o.winner] + ' (' + nome(o.winner) + ') venceram.';
+    return 'Empate ' + { stalemate: 'por afogamento', material: 'por material insuficiente',
+      fifty: 'pela regra dos 50 lances', repetition: 'por tripla repetição' }[o.type] + '.';
+  }
+
+  function resultTag(o) {
+    if (!o) return '*';
+    return o.type === 'mate' ? (o.winner === 'w' ? '1-0' : '0-1') : '1/2-1/2';
+  }
+
+  function promptText() {
+    const st = cur(), o = fim();
+    if (o) return 'A partida terminou. ' + outcomeText(o) + '\n\nLances: ' + movesText();
+    const legal = X.legalMoves(st);
+    const last = G.moves[G.moves.length - 1];
+    const linhas = [
+      'Estamos jogando uma partida de xadrez. Você joga com as ' + LADO[st.turn] + '.',
+      'Brancas: ' + nome('w') + ' | Pretas: ' + nome('b'),
+      '',
+      'Lances até agora: ' + (G.moves.length ? movesText() : 'nenhum, a partida está começando.'),
+    ];
+    if (last) linhas.push('Último lance das ' + LADO[last.turn] + ': ' + last.san);
+    linhas.push(
+      'Posição atual (FEN): ' + X.toFen(st),
+      X.inCheck(st, st.turn) ? 'Seu rei está em xeque.' : '',
+      'Seus lances legais: ' + legal.map((m) => X.san(st, m, legal)).join(', '),
+      '',
+      'Escolha o melhor lance e responda com apenas esse lance, em notação algébrica (SAN), exatamente como aparece na lista. Exemplo de resposta: Nf3');
+    return linhas.filter((l, i) => l !== '' || i === 2 || i === linhas.length - 2).join('\n');
+  }
+
+  function pgnText() {
+    const o = fim(), res = resultTag(o);
+    const head = ['[White "' + nome('w') + '"]', '[Black "' + nome('b') + '"]', '[Result "' + res + '"]'];
+    if (G.startFen !== X.START) head.push('[SetUp "1"]', '[FEN "' + G.startFen + '"]');
+    return head.join('\n') + '\n\n' + (movesText() + ' ' + res).trim();
+  }
+
+  // ---- Desenho ----
+  function pieceEl(p) {
+    const s = document.createElement('span');
+    s.className = 'peca ' + X.colorOf(p);
+    s.textContent = GLYPH[p.toLowerCase()] + '\uFE0E';
+    s.setAttribute('aria-hidden', 'true');
+    return s;
+  }
+
+  function renderBoard(focusSq) {
+    const st = cur(), el = $('tabuleiro');
+    const last = G.moves[G.moves.length - 1];
+    const checkSq = X.inCheck(st, st.turn) ? X.kingSq(st.board, st.turn) : -1;
+    el.textContent = '';
+    for (let i = 0; i < 64; i++) {
+      const row = i >> 3, col = i & 7;
+      const r = flipped ? row : 7 - row, f = flipped ? 7 - col : col;
+      const sq = r * 8 + f, p = st.board[sq];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.sq = sq;
+      let cls = 'sq ' + ((r + f) % 2 ? 'clara' : 'escura');
+      if (last && (last.from === sq || last.to === sq)) cls += ' ultimo';
+      if (sq === selected) cls += ' sel';
+      if (sq === checkSq) cls += ' xeque';
+      if (targets.some((m) => m.to === sq)) cls += ' alvo' + (p || targets.some((m) => m.to === sq && m.flag === 'ep') ? ' captura' : '');
+      b.className = cls;
+      b.setAttribute('aria-label', X.sqName(sq) + (p ? ', ' + NOME_PECA[p.toLowerCase()] + ' ' + (X.colorOf(p) === 'w' ? 'branco' : 'preto') : ', vazia'));
+      if (p) b.appendChild(pieceEl(p));
+      if (col === 0) { const c = document.createElement('span'); c.className = 'coord fileira'; c.textContent = r + 1; b.appendChild(c); }
+      if (row === 7) { const c = document.createElement('span'); c.className = 'coord coluna'; c.textContent = X.FILES[f]; b.appendChild(c); }
+      b.addEventListener('click', () => clickSq(sq));
+      el.appendChild(b);
+    }
+    if (focusSq >= 0) { const t = el.querySelector('[data-sq="' + focusSq + '"]'); if (t) t.focus(); }
+
+    const promo = $('promo');
+    promo.hidden = !pending;
+    if (pending) {
+      const box = $('promo-opcoes');
+      box.textContent = '';
+      for (const m of pending) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('aria-label', NOME_PECA[m.promo]);
+        b.appendChild(pieceEl(st.turn === 'w' ? m.promo.toUpperCase() : m.promo));
+        b.addEventListener('click', () => { play(m); render(); });
+        box.appendChild(b);
+      }
+    }
+  }
+
+  function renderPlayers(o) {
+    const st = cur();
+    const top = flipped ? 'w' : 'b';
+    for (const [id, c] of [['jogador-cima', top], ['jogador-baixo', X.other(top)]]) {
+      const el = $(id);
+      el.textContent = '';
+      const dot = document.createElement('span'); dot.className = 'cor ' + c;
+      const n = document.createElement('span'); n.className = 'nome'; n.textContent = nome(c);
+      el.append(dot, n);
+      if (!o && st.turn === c) { const v = document.createElement('span'); v.className = 'vez'; v.textContent = 'joga agora'; el.appendChild(v); }
+    }
+  }
+
+  function renderMoves() {
+    const ol = $('lances');
+    ol.textContent = '';
+    if (!G.moves.length) {
+      const li = document.createElement('li'); li.className = 'vazio'; li.textContent = 'Nenhum lance ainda.';
+      ol.appendChild(li); return;
+    }
+    const cell = (text, cls) => { const li = document.createElement('li'); li.textContent = text; if (cls) li.className = cls; ol.appendChild(li); };
+    G.moves.forEach((m, i) => {
+      const atual = i === G.moves.length - 1 ? 'atual' : '';
+      if (m.turn === 'w') { cell(m.full + '.', 'n'); cell(m.san, atual); }
+      else { if (i === 0) { cell(m.full + '.', 'n'); cell('…'); } cell(m.san, atual); }
+    });
+    ol.scrollTop = ol.scrollHeight;
+  }
+
+  function setBar(share, label, whiteAhead, text) {
+    const bar = $('barra'), num = $('barra-num');
+    bar.classList.toggle('virada', flipped);
+    $('barra-brancas').style.height = share + '%';
+    num.textContent = label;
+    // O número fica na ponta de quem está na frente. Brancas ficam embaixo, a não ser com o tabuleiro virado.
+    const whiteAtBottom = !flipped;
+    num.className = 'barra-num ' + (whiteAhead === whiteAtBottom ? 'baixo' : 'cima') + ' ' + (whiteAhead ? 'em-brancas' : 'em-pretas');
+    bar.setAttribute('aria-label', 'Barra de avaliação: ' + text);
+    $('vantagem').textContent = text;
+  }
+
+  function renderEval(o) {
+    const token = ++evalToken;
+    if (o) {
+      if (o.type === 'mate') setBar(o.winner === 'w' ? 100 : 0, '#', o.winner === 'w', 'Vitória das ' + LADO[o.winner] + '.');
+      else setBar(50, '½', true, 'Partida empatada.');
+      return;
+    }
+    const st = cur();
+    setTimeout(() => {
+      if (token !== evalToken) return;
+      const e = X.evaluate(st, 3);
+      if (e.mate) {
+        const c = e.mate > 0 ? 'w' : 'b';
+        setBar(c === 'w' ? 96 : 4, 'M' + Math.abs(e.mate), c === 'w',
+          LADO[c] + ' (' + nome(c) + ') têm mate em ' + Math.abs(e.mate) + '.');
+        return;
+      }
+      const share = Math.min(95, Math.max(5, 100 / (1 + Math.exp(-e.cp / 350))));
+      const pawns = Math.abs(e.cp / 100).toFixed(1);
+      if (Math.abs(e.cp) < 30) { setBar(share, '0.0', e.cp >= 0, 'Posição equilibrada.'); return; }
+      const c = e.cp > 0 ? 'w' : 'b';
+      setBar(share, pawns, c === 'w', LADO[c] + ' (' + nome(c) + ') na frente: vantagem de ' + pawns.replace('.', ',') + ' em peões (avaliação aproximada).');
+    }, 30);
+  }
+
+  function render(focusSq) {
+    const st = cur(), o = fim();
+    renderBoard(focusSq === undefined ? -1 : focusSq);
+    renderPlayers(o);
+    renderMoves();
+    const status = $('status');
+    status.className = o ? 'fim' : '';
+    status.textContent = o ? outcomeText(o)
+      : 'Vez das ' + LADO[st.turn] + ' (' + nome(st.turn) + ')' + (X.inCheck(st, st.turn) ? '. Xeque!' : '');
+    $('prompt').value = promptText();
+    $('fen').value = X.toFen(st);
+    $('lance').disabled = $('btn-jogar').disabled = !!o;
+    $('btn-desfazer').disabled = !G.moves.length;
+    renderEval(o);
+    save();
+  }
+
+  // ---- Ações ----
+  function clickSq(sq) {
+    if (pending || fim()) return;
+    const st = cur();
+    if (selected >= 0) {
+      const ms = targets.filter((m) => m.to === sq);
+      if (ms.length > 1) { pending = ms; render(sq); return; }
+      if (ms.length === 1) { play(ms[0]); $('erro').textContent = ''; render(sq); return; }
+    }
+    const p = st.board[sq];
+    if (p && X.colorOf(p) === st.turn && sq !== selected) {
+      selected = sq;
+      targets = X.legalMoves(st).filter((m) => m.from === sq);
+    } else { selected = -1; targets = []; }
+    render(sq);
+  }
+
+  // Devolve '' se deu certo, ou a mensagem de erro.
+  function submitText(text) {
+    text = text.trim();
+    if (!text) return 'Digite um lance, como e4 ou Nf3.';
+    if ((text.match(/\//g) || []).length === 7 && !/^\d+\./.test(text)) {
+      try { newGame(text); return ''; } catch (e) { return e.message; }
+    }
+    const tokens = text.replace(/\{[^}]*\}/g, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/\d+\.+/g, ' ')
+      .split(/\s+/).filter((t) => t && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t));
+    if (!tokens.length) return 'Não encontrei nenhum lance no texto.';
+    let done = 0;
+    for (const t of tokens) {
+      if (fim()) return 'A partida já terminou' + (done ? ' depois de ' + done + ' lance(s) aplicado(s).' : '.');
+      const r = X.findMove(cur(), t);
+      if (!r.move) return r.error + (done ? ' Os ' + done + ' lance(s) anteriores foram aplicados.' : '');
+      play(r.move); done++;
+    }
+    return '';
+  }
+
+  async function copy(text, what) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; }
+    catch (e) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        ok = document.execCommand('copy'); ta.remove();
+      } catch (e2) { ok = false; }
+    }
+    $('aviso').textContent = ok ? what + ' copiado.' : 'Não foi possível copiar. Selecione o texto e copie com Ctrl+C.';
+  }
+
+  $('form-lance').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const err = submitText($('lance').value);
+    $('erro').textContent = err;
+    if (!err) $('lance').value = '';
+    render();
+    if (!$('lance').disabled) $('lance').focus();
+  });
+  $('btn-prompt').addEventListener('click', () => copy($('prompt').value, 'Prompt'));
+  $('btn-pgn').addEventListener('click', () => copy(pgnText(), 'PGN'));
+  $('btn-fen').addEventListener('click', () => copy($('fen').value, 'FEN'));
+  $('btn-desfazer').addEventListener('click', () => { undo(); $('erro').textContent = ''; render(); });
+  $('btn-virar').addEventListener('click', () => { flipped = !flipped; render(); });
+  $('promo-cancelar').addEventListener('click', () => { pending = null; render(); });
+  $('btn-novo').addEventListener('click', () => {
+    const btn = $('btn-novo');
+    if (!G.moves.length || confirmNovo) {
+      clearTimeout(confirmNovo); confirmNovo = 0; btn.textContent = 'Novo jogo';
+      newGame(); $('erro').textContent = ''; render();
+      return;
+    }
+    btn.textContent = 'Apagar a partida e recomeçar?';
+    confirmNovo = setTimeout(() => { confirmNovo = 0; btn.textContent = 'Novo jogo'; }, 4000);
+  });
+  for (const id of ['nome-brancas', 'nome-pretas']) $(id).addEventListener('input', () => render());
+
+  // ---- Estado guardado ----
+  function snap() {
+    return { startFen: G.startFen, ucis: G.moves.map((m) => m.uci),
+      white: $('nome-brancas').value, black: $('nome-pretas').value, flipped };
+  }
+  function save() { try { localStorage.setItem(CHAVE, JSON.stringify(snap())); } catch (e) { /* sem armazenamento */ } }
+
+  function start(d) {
+    if (!d || !d.startFen) { try { d = JSON.parse(localStorage.getItem(CHAVE)) || {}; } catch (e) { d = {}; } }
+    try {
+      newGame(d.startFen);
+      for (const u of d.ucis || []) { const r = X.findMove(cur(), u); if (!r.move) break; play(r.move); }
+    } catch (e) { newGame(); }
+    if (typeof d.white === 'string') $('nome-brancas').value = d.white;
+    if (typeof d.black === 'string') $('nome-pretas').value = d.black;
+    flipped = !!d.flipped;
+    render();
+  }
+
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(snap);
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+})();
+</script>
+</body>
+</html>
