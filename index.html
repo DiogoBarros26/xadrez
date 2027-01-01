@@ -222,6 +222,13 @@ button:disabled { opacity: 0.5; cursor: default; }
         <button type="button" id="btn-desfazer">Desfazer lance</button>
         <button type="button" id="btn-virar">Virar tabuleiro</button>
         <button type="button" id="btn-novo">Novo jogo</button>
+        <button type="button" id="btn-desistir">Desistir</button>
+      </div>
+      <div class="linha" id="desistir-opcoes" hidden>
+        <span>Quem desiste?</span>
+        <button type="button" id="desistir-w">Brancas desistem</button>
+        <button type="button" id="desistir-b">Pretas desistem</button>
+        <button type="button" id="desistir-cancelar">Cancelar</button>
       </div>
     </section>
 
@@ -289,13 +296,14 @@ button:disabled { opacity: 0.5; cursor: default; }
   let evalToken = 0, confirmNovo = 0;
 
   const cur = () => G.states[G.states.length - 1];
-  const fim = () => X.outcome(cur(), G.states.map(X.key));
+  let desistencia = null;  // { type: 'resign', winner } quando um lado desistiu (vem do servidor)
+  const fim = () => desistencia || X.outcome(cur(), G.states.map(X.key));
   const nome = (c) => ($(c === 'w' ? 'nome-brancas' : 'nome-pretas').value.trim() || LADO[c]);
 
   function newGame(fen) {
     const st = X.parseFen(fen || X.START);
     G = { startFen: X.toFen(st), states: [st], moves: [] };
-    selected = -1; targets = []; pending = null;
+    selected = -1; targets = []; pending = null; desistencia = null;
   }
 
   function play(m) {
@@ -321,13 +329,14 @@ button:disabled { opacity: 0.5; cursor: default; }
   function outcomeText(o) {
     if (!o) return '';
     if (o.type === 'mate') return 'Xeque-mate. ' + LADO[o.winner] + ' (' + nome(o.winner) + ') venceram.';
+    if (o.type === 'resign') return LADO[X.other(o.winner)] + ' desistiram. ' + LADO[o.winner] + ' (' + nome(o.winner) + ') venceram.';
     return 'Empate ' + { stalemate: 'por afogamento', material: 'por material insuficiente',
       fifty: 'pela regra dos 50 lances', repetition: 'por tripla repetição' }[o.type] + '.';
   }
 
   function resultTag(o) {
     if (!o) return '*';
-    return o.type === 'mate' ? (o.winner === 'w' ? '1-0' : '0-1') : '1/2-1/2';
+    return o.winner ? (o.winner === 'w' ? '1-0' : '0-1') : '1/2-1/2';
   }
 
   function promptText() {
@@ -454,7 +463,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   function renderEval(o) {
     const token = ++evalToken;
     if (o) {
-      if (o.type === 'mate') setBar(o.winner === 'w' ? 100 : 0, '#', o.winner === 'w', 'Vitória das ' + LADO[o.winner] + '.');
+      if (o.winner) setBar(o.winner === 'w' ? 100 : 0, o.type === 'mate' ? '#' : resultTag(o), o.winner === 'w', 'Vitória das ' + LADO[o.winner] + '.');
       else setBar(50, '½', true, 'Partida empatada.');
       return;
     }
@@ -502,6 +511,8 @@ button:disabled { opacity: 0.5; cursor: default; }
     $('fen').value = X.toFen(st);
     $('lance').disabled = $('btn-jogar').disabled = !!o;
     $('btn-desfazer').disabled = !G.moves.length;
+    $('btn-desistir').disabled = !!o;
+    if (o) $('desistir-opcoes').hidden = true;
     renderEval(o);
     save();
   }
@@ -577,6 +588,7 @@ button:disabled { opacity: 0.5; cursor: default; }
     if (!G.moves.length || confirmNovo) {
       clearTimeout(confirmNovo); confirmNovo = 0; btn.textContent = 'Novo jogo';
       newGame(); $('erro').textContent = ''; render();
+      zerarServidor();
       return;
     }
     btn.textContent = 'Apagar a partida e recomeçar?';
@@ -607,12 +619,13 @@ button:disabled { opacity: 0.5; cursor: default; }
   const ARQUIVO = '/api/estado';
   let remoto = null;
   function aplicarRemoto(d) {
-    const chave = d.startFen + '|' + d.ucis.join(' ');
+    const chave = d.startFen + '|' + d.ucis.join(' ') + '|' + JSON.stringify(d.resultado || null);
     if (chave === remoto) return;
     try {
       newGame(d.startFen);
       for (const u of d.ucis) { const r = X.findMove(cur(), u); if (!r.move) break; play(r.move); }
     } catch (e) { return; }
+    if (d.resultado && d.resultado.tipo === 'desistencia') desistencia = { type: 'resign', winner: d.resultado.vencedor };
     remoto = chave;
     if (typeof d.white === 'string') $('nome-brancas').value = d.white;
     if (typeof d.black === 'string') $('nome-pretas').value = d.black;
@@ -643,6 +656,39 @@ button:disabled { opacity: 0.5; cursor: default; }
     selected = -1; targets = []; pending = null;
     $('erro').textContent = await enviar(texto);
     render();
+  }
+
+  // POST genérico para as ações da partida. Devolve '' se deu certo, ou a mensagem de erro.
+  async function acao(url, corpo, falha) {
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(corpo),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) return d.error || falha;
+      aplicarRemoto(d.estado);
+      return '';
+    } catch (e) { return 'Sem conexão com o servidor. Tente de novo.'; }
+  }
+
+  // Novo jogo aceito: zera também a partida guardada no banco.
+  async function zerarServidor() {
+    const err = await acao('/api/novo', { white: $('nome-brancas').value, black: $('nome-pretas').value },
+      'Não consegui zerar a partida no servidor.');
+    if (err) { $('erro').textContent = err; render(); }
+  }
+
+  // Desistência: pergunta qual lado desiste e grava no servidor.
+  $('btn-desistir').addEventListener('click', () => { $('desistir-opcoes').hidden = false; });
+  $('desistir-cancelar').addEventListener('click', () => { $('desistir-opcoes').hidden = true; });
+  for (const c of ['w', 'b']) {
+    $('desistir-' + c).addEventListener('click', async () => {
+      $('desistir-opcoes').hidden = true;
+      $('erro').textContent = await acao('/api/desistir', { lado: c }, 'Não consegui registrar a desistência.');
+      render();
+    });
   }
 
   const hot = window.claude && window.claude.hot;
